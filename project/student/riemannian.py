@@ -2,7 +2,7 @@
 Your policy. Fill in the TODOs, then train it by setting in student/project.yaml:
 
     policy:
-      type: student/my_policy.py:MyPolicy
+      type: student/riemannian.py:RiemannianPolicy
       # any other setting here (e.g. hidden: [256, 256]) is passed to __init__ below
 
 and running `python scripts/train.py`. The run, evaluation and report scripts then use it like any other
@@ -15,7 +15,7 @@ from torch import nn
 
 from rbylearn.learning.policies import feature_slices
 
-class MyPolicy(nn.Module):
+class RiemannianPolicy(nn.Module):
     def __init__(self, input_dim: int, output_dim: int, features=None):
         """
         Description
@@ -38,7 +38,7 @@ class MyPolicy(nn.Module):
         super().__init__()
         self.slices = feature_slices(features) if features else {}
         # TODO: your networks, e.g. self.net = nn.Sequential(...)
-        raise NotImplementedError("MyPolicy.__init__: build your policy (student/my_policy.py)")
+        raise NotImplementedError("RiemannianPolicy.__init__: build your policy (student/riemannian.py)")
 
     def loss(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         """
@@ -58,8 +58,9 @@ class MyPolicy(nn.Module):
         torch.Tensor
             The loss, a scalar.
         """
-        # TODO: your method's training objective (e.g. a flow-matching or denoising loss)
-        raise NotImplementedError("MyPolicy.loss")
+        
+        # TODO: Implemented Riemannian Flow Matching from riemannian_fm respository.
+        raise NotImplementedError("RiemannianPolicy.loss")
 
     @torch.no_grad()
     def predict(self, x: np.ndarray) -> np.ndarray:
@@ -79,4 +80,4 @@ class MyPolicy(nn.Module):
             The output vector, of shape (output_dim,).
         """
         # TODO: your method's way to produce an action (e.g. integrate the learned flow, or denoise)
-        raise NotImplementedError("MyPolicy.predict")
+        raise NotImplementedError("RiemannianPolicy.predict")
