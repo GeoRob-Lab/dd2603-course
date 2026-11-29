@@ -16,7 +16,7 @@ from torch import nn
 from rbylearn.learning.policies import feature_slices
 
 class EuclideanPolicy(nn.Module):
-    def __init__(self, input_dim: int, output_dim: int, features=None):
+    def __init__(self, input_dim: int, output_dim: int, hidden=(64, 64), embedding_noise = 0.1, features=None):
         """
         Description
         -----------
@@ -31,14 +31,35 @@ class EuclideanPolicy(nn.Module):
         features : dict, optional
             Where each feature sits in x and y, e.g.
             {"inputs": {"left.ee.pose": [7], "container.embedding": [6]},  # [1027] with embedding_dim: null
-             "outputs": {"left.commands.arm.ee.velocity": [6]}, "chunk_size": 1}.
+             "outputs": {"left.commands.arm.ee.pose": [7], "left.commands.gripper": [1]}, "chunk_size": 1}.
             feature_slices(features)["left.ee.pose"] is that feature's slice of x, so
             x[..., s][..., 3:7] is the hand's unit quaternion.
         """
         super().__init__()
+        self.output_dim = output_dim
+        self.chunk_size = features["chunk_size"] if features else 1
+        self.integration_steps = 20
         self.slices = feature_slices(features) if features else {}
-        # TODO: your networks, e.g. self.net = nn.Sequential(...)
-        raise NotImplementedError("EuclideanPolicy.__init__: build your policy (student/euclidean.py)")
+
+        # Each action is [x, y, z, qw, qx, qy, qz, gripper].
+        if output_dim != self.chunk_size * 8:
+            raise ValueError("EuclideanPolicy expects one 7D pose plus gripper per action")
+
+        size = [input_dim + output_dim + 1, *hidden]
+        layers = []
+
+        for i, j in zip(size[:-1], size[1:]):
+            layers.extend([nn.Linear(i, j), nn.ReLU()])
+
+        layers.append(nn.Linear(size[-1], output_dim))
+        self.net = nn.Sequential(*layers)
+
+
+    def forward(self, observation, noisy_action, flow_time):
+        inputs = torch.cat([observation, noisy_action, flow_time], dim=-1)
+        return self.net(inputs)
+
+        
 
     def loss(self, x: torch.Tensor, y: torch.Tensor) -> torch.Tensor:
         """
@@ -58,9 +79,13 @@ class EuclideanPolicy(nn.Module):
         torch.Tensor
             The loss, a scalar.
         """
-        # TODO: Implemented Euclidean Flow Matching from flow_matching respository.
-        
-        raise NotImplementedError("EuclideanPolicy.loss")
+        noise = torch.randn_like(y)
+        flow_time = torch.rand(y.shape[0], 1, dtype=y.dtype, device=y.device)
+        x_t = (1 - flow_time) * noise + flow_time * y
+        dx_dt = y - noise
+
+        predicted_vector = self(x, x_t, flow_time)
+        return nn.functional.mse_loss(predicted_vector, dx_dt)
 
     @torch.no_grad()
     def predict(self, x: np.ndarray) -> np.ndarray:
@@ -79,5 +104,23 @@ class EuclideanPolicy(nn.Module):
         np.ndarray
             The output vector, of shape (output_dim,).
         """
-        # TODO: your method's way to produce an action (e.g. integrate the learned flow, or denoise)
-        raise NotImplementedError("EuclideanPolicy.predict")
+        parameter = next(self.parameters())
+        observation = torch.as_tensor(x, dtype=parameter.dtype, device=parameter.device).unsqueeze(0)
+        action = torch.randn(1, self.output_dim, dtype=parameter.dtype, device=parameter.device)
+
+        dt = 1.0 / self.integration_steps
+        for step in range(self.integration_steps):
+            flow_time = torch.full((1, 1), step*dt, dtype=parameter.dtype, device=parameter.device)
+
+            flow_vector = self(observation, action, flow_time)
+            action = action + flow_vector * dt
+
+        chunk = action.reshape(self.chunk_size, 8)
+        quaternion = chunk[:, 3:7] # [w, x, y, z]
+
+        norm = quaternion.norm(dim=-1, keepdim=True)
+        identity = torch.zeros_like(quaternion)
+        identity[:, 0] = 1.0
+        chunk[:, 3:7] = torch.where(norm > 1e-8, quaternion / norm, identity)
+        
+        return chunk.reshape(-1).cpu().numpy()
