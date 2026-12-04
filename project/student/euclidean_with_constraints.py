@@ -20,14 +20,22 @@ from rbylearn.utils.geometry import matrix_to_quat, quat_to_matrix, so3_exp, so3
 
 # =============================================================================
 # MODIFIED: pose-command step clip (same as example_policy; run_policy only clips velocity)
-# |v|<=0.3 m/s, |w|<=60 deg/s, * speed 0.7, over dt=0.05 s → 1.05 cm and 2.1 deg
+# in run_policy clips velocity: |v|<=0.3 m/s, |w|<=60 deg/s, * speed 0.7, over dt=0.05 s → 1.05 cm and 2.1 deg
+# 
+# The problem is that if the network outputs a target pose and predicts a point far from the current hand (for 
+# example, due to insufficient training or encountering an unseen image), the robotic arm will report safety 
+# violations and refuse to move. Therefore, the purpose of the added code is to add safety limits equivalent to
+# those for velocity-based actions to pose-based actions, so that the hand can move no farther than this in 
+# each control cycle: set Maximum displacement/rotation per cycle.
 # =============================================================================
+
 _POLICY_DT = 0.05
 _SPEED = 0.7
 _MAX_EE_STEP = 0.3 * _SPEED * _POLICY_DT              # 1.05 cm
 _MAX_EE_ROT = np.deg2rad(60.0) * _SPEED * _POLICY_DT  # 2.1 deg
 
-def _current_left_T():
+# Get the current position and orientation of the hand
+def _current_left_T(): 
     """4x4 left-hand pose from PolicyController.control_law (local name obs / current)."""
     frame = sys._getframe(1)
     for _ in range(30):
@@ -43,17 +51,18 @@ def _current_left_T():
         frame = frame.f_back
     return None
 
-
+# constraints
 def _cap_pose_command(xyz, quat, T_now, max_step, max_rot):
     """Move from the current hand toward (xyz, quat) by at most max_step (m) and max_rot (rad)."""
     p_now, R_now = T_now[:3, 3], T_now[:3, :3]
-    delta = xyz - p_now
+    delta = xyz - p_now # displacement vector (target relative to the current) 
     dist = np.linalg.norm(delta)
     if dist > max_step:
         xyz = p_now + delta * (max_step / dist)
+        
     R_to = quat_to_matrix(quat)
-    w = so3_log(R_now.T @ R_to)
-    angle = np.linalg.norm(w)
+    w = so3_log(R_now.T @ R_to) # rotation vector
+    angle = np.linalg.norm(w) # rotation angle
     if angle > max_rot:
         R_to = R_now @ so3_exp(w * (max_rot / angle))
         quat = matrix_to_quat(R_to)
@@ -178,6 +187,7 @@ class EuclideanPolicy(nn.Module):
         # ----- MODIFIED: clip pose commands to one velocity-sized step -----
         if not self._pose_in_action:
             return y
+        
         T_now = _current_left_T()
         if T_now is None:
             return y
@@ -185,6 +195,7 @@ class EuclideanPolicy(nn.Module):
         for i in range(self.chunk_size):
             out[i, :3], out[i, 3:7] = _cap_pose_command(
                 out[i, :3], out[i, 3:7], T_now, _MAX_EE_STEP, _MAX_EE_ROT)
+            # Take the current postion as the starting point for the next step.
             T_now = np.eye(4)
             T_now[:3, 3] = out[i, :3]
             T_now[:3, :3] = quat_to_matrix(out[i, 3:7])
