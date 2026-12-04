@@ -18,7 +18,7 @@ and that folder is all you hand in.
 - Windows, with Ubuntu 22.04 or newer in WSL. Keep the project in your Linux home folder (`~`), not under `/mnt/c`.
 
 Intel Macs, macOS 13 or older, and older Linux versions (e.g. Ubuntu 20.04) do not work. **If your computer is not
-on the list, contact the TAs before you start**, and we will find a solution for you.
+on the list, contact the TAs before you start**, and we will find a solution for you. 
 
 You also need **git** and **conda** (e.g. Miniconda). Check that you have both:
 
